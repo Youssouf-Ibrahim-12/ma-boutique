@@ -154,6 +154,8 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
 .sheetbox h2{color:var(--warn)}
 .sheetlist{display:flex;flex-direction:column}
 .badge+.badge{margin-left:6px}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;text-align:center}
+a.btn.small{display:inline-flex}
 </style>
 
 <div id="app" class="wrap">
@@ -209,7 +211,7 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
 
   var S=load();
   var cart={lines:[],pay:'cash',client:''};
-  var query='', editing=null, restocking=null, confirmDel=null, confirmSale=null, confirmReset=false;
+  var query='', editing=null, restocking=null, confirmDel=null, confirmSale=null, confirmReset=false, lastSaleId=null;
 
   function prod(id){return S.products.find(function(p){return p.id===id})}
   function toast(msg){var t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(function(){t.hidden=true},2600)}
@@ -227,6 +229,27 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
     var out=l.filter(function(p){return p.stock<=0}).length;
     var names=l.slice(0,4).map(function(p){return esc(p.name)+(p.stock<=0?' (épuisé)':' ('+esc(fq(p.stock))+' restant)')}).join(', ')+(l.length>4?'…':'');
     return '<a class="alert'+(out?' bad':'')+'" href="#produits">'+WARN+'<span><b>'+l.length+(l.length>1?' produits à ravitailler':' produit à ravitailler')+'</b><small>'+names+'</small></span><span class="go">Ravitailler</span></a>';
+  }
+  function shopName(){return (S.shop&&S.shop.name)||'Ma Boutique'}
+  function waNum(s){var d=String(s||'').replace(/\D/g,'');if(!d)return '';if(d.indexOf('00')===0)d=d.slice(2);if(d.indexOf('229')===0)return d;return '229'+d}
+  function waLink(phone,text){return 'https://wa.me/'+waNum(phone)+'?text='+encodeURIComponent(text)}
+  function receiptText(s){
+    var d=new Date(s.t);
+    var L=['*'+shopName()+'*','Reçu du '+d.toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'})+' à '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}),''];
+    s.items.forEach(function(i){L.push('• '+i.name+' : '+fq(i.qty)+' '+i.unit+' × '+money(i.price)+' = '+money(Math.round(i.price*i.qty)))});
+    L.push('','*Total : '+money(s.total)+'*');
+    L.push(s.pay==='credit'?(s.paid?'Paiement : crédit, payé':'À payer plus tard (crédit)'):'Paiement : '+PAY[s.pay]);
+    L.push('','Merci de votre confiance !');
+    return L.join('\n');
+  }
+  function reminderText(s){
+    var d=new Date(s.t).toLocaleDateString('fr-FR',{day:'numeric',month:'long'});
+    return 'Bonjour'+(s.client?' '+s.client:'')+', c’est '+shopName()+'. Petit rappel : vous avez un crédit de '+money(s.total)+' pour vos achats du '+d+' ('+summary(s)+'). Pouvez-vous passer le régler quand vous pouvez ? Merci !';
+  }
+  function lastSaleHtml(){
+    var s=lastSaleId&&S.sales.find(function(x){return x.id===lastSaleId});
+    if(!s)return '';
+    return '<div class="card soft" id="lastsale"><h2>Vente enregistrée : '+money(s.total)+'</h2><p class="muted">Envoie le reçu au client si tu veux.</p><div class="actions"><a class="btn primary" target="_blank" rel="noopener" href="'+waLink(s.phone,receiptText(s))+'">Envoyer le reçu sur WhatsApp</a><button class="btn" data-act="closelast">Fermer</button></div></div>';
   }
   function fmtDate(s){var d=new Date(s+'T00:00:00');return isNaN(d)?s:d.toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})}
   function daysLeft(p){if(!p.exp)return null;var d=new Date(p.exp+'T00:00:00');if(isNaN(d))return null;var t=new Date();t.setHours(0,0,0,0);return Math.round((d-t)/864e5)}
@@ -286,7 +309,7 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
     $('#date').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
     var v=$('#view');
     if(t==='vendre'){
-      v.innerHTML='<div class="list" style="gap:14px">'+alertBox()+'<div id="cart"></div><div class="card"><div><label for="q">Chercher un produit</label><input id="q" type="search" placeholder="Ex : ciment, clou, ampoule" autocomplete="off" value="'+esc(query)+'"></div><div id="plist" class="list"></div></div></div>';
+      v.innerHTML='<div class="list" style="gap:14px">'+lastSaleHtml()+alertBox()+'<div id="cart"></div><div class="card"><div><label for="q">Chercher un produit</label><input id="q" type="search" placeholder="Ex : ciment, clou, ampoule" autocomplete="off" value="'+esc(query)+'"></div><div id="plist" class="list"></div></div></div>';
       renderCart();renderList();
     }else if(t==='produits'){v.innerHTML=viewProduits()}
     else{v.innerHTML=viewBilan()}
@@ -316,10 +339,11 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
     el.innerHTML='<div class="card"><h2>Vente en cours</h2><div class="list" style="gap:0">'+lines+'</div>'
       +'<div class="total"><span>Total</span><b>'+money(cartTotal())+'</b></div>'
       +'<div><span class="lbl">Paiement</span><div class="seg">'+seg+'</div></div>'
-      +(cart.pay==='credit'?'<div><label for="client">Nom du client</label><input id="client" data-in="client" value="'+esc(cart.client)+'" placeholder="Ex : Mme Adjovi" autocomplete="off"></div>':'')
+      +(cart.pay==='credit'?'<div><label for="client">Nom du client</label><input id="client" data-in="client" value="'+esc(cart.client)+'" placeholder="Ex : Mme Adjovi" autocomplete="off"></div><div><label for="cphone">Téléphone du client (facultatif, pour le rappel WhatsApp)</label><input id="cphone" data-in="phone" type="tel" inputmode="tel" value="'+esc(cart.phone||'')+'" placeholder="Ex : 01 97 12 34 56" autocomplete="off"></div>':'')
       +'<div class="actions"><button class="btn primary" data-act="validate">Valider la vente</button><button class="btn" data-act="clearcart" style="flex:0 0 auto">Vider</button></div></div>';
   }
   function addLine(id){
+    if(lastSaleId){lastSaleId=null;var ls=$('#lastsale');if(ls)ls.remove()}
     var p=prod(id);if(!p)return;
     var l=cart.lines.find(function(x){return x.pid===id});
     var cur=l?l.qty:0, add=Math.min(1,p.stock-cur);
@@ -365,12 +389,12 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
     if(!items.length)return;
     var total=sum(items,function(i){return Math.round(i.price*i.qty)});
     var profit=sum(items,function(i){return Math.round((i.price-i.buy)*i.qty)});
-    S.sales.unshift({id:uid(),t:Date.now(),items:items,total:total,profit:profit,pay:cart.pay,client:cart.pay==='credit'?cart.client.trim():'',paid:cart.pay!=='credit'});
+    S.sales.unshift({id:uid(),t:Date.now(),items:items,total:total,profit:profit,pay:cart.pay,client:cart.pay==='credit'?cart.client.trim():'',phone:cart.pay==='credit'?(cart.phone||'').trim():'',paid:cart.pay!=='credit'});
     items.forEach(function(i){var p=prod(i.pid);if(p)p.stock=Math.round((p.stock-i.qty)*100)/100});
     save();
     cart={lines:[],pay:'cash',client:''};
     renderCart();renderList();
-    render();toast('Vente enregistrée : '+money(total));
+    lastSaleId=S.sales[0].id;render();toast('Vente enregistrée : '+money(total));
     if(items.some(function(i){var q=prod(i.pid);return q&&q.stock<=LOW}))ring();
   }
 
@@ -449,7 +473,7 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
     h+='<div class="card"><h2>Crédits à récupérer'+(credits.length?' · '+money(sum(credits,function(s){return s.total})):'')+'</h2>';
     h+=credits.length?credits.map(function(s){
       return '<div class="item"><div class="l"><b>'+esc(s.client||'Client')+'</b><small>'+new Date(s.t).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})+' · '+esc(summary(s))+'</small></div>'
-        +'<div class="r"><span class="amt">'+money(s.total)+'</span><button class="btn small" data-act="markpaid" data-id="'+s.id+'">Payé</button></div></div>';
+        +'<div class="r"><span class="amt">'+money(s.total)+'</span><a class="btn small" target="_blank" rel="noopener" href="'+waLink(s.phone,reminderText(s))+'">Rappeler sur WhatsApp</a><button class="btn small" data-act="markpaid" data-id="'+s.id+'">Payé</button></div></div>';
     }).join(''):'<p class="empty">Aucun crédit en cours.</p>';
     h+='</div>';
 
@@ -465,10 +489,11 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
         ?'<button class="btn danger small" data-act="cancelyes" data-id="'+s.id+'">Confirmer</button>'
         :'<button class="btn small" data-act="cancelsale" data-id="'+s.id+'">Annuler</button>';
       return '<div class="item"><div class="l"><b>'+new Date(s.t).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+' · '+PAY[s.pay]+(s.pay==='credit'?(s.paid?' (payé)':' (à payer)'):'')+'</b>'+detail(s)+'</div>'
-        +'<div class="r"><span class="amt">'+money(s.total)+'</span>'+btn+'</div></div>';
+        +'<div class="r"><span class="amt">'+money(s.total)+'</span><a class="btn small" target="_blank" rel="noopener" href="'+waLink(s.phone,receiptText(s))+'">Reçu</a>'+btn+'</div></div>';
     }).join(''):'<p class="empty">Aucune vente pour le moment.</p>';
     h+='</div>';
 
+    h+='<div class="card"><h2>Ma boutique</h2><p class="muted">Ce nom s’écrit sur les reçus et les rappels envoyés à tes clients.</p><div><label for="shopname">Nom de ma boutique</label><input id="shopname" value="'+esc((S.shop&&S.shop.name)||'')+'" placeholder="Ex : Quincaillerie Adjovi" autocomplete="off"></div><button class="btn" data-act="saveshop">Enregistrer le nom</button></div>';
     h+='<div class="card"><h2>Sonnerie des alertes</h2><p class="muted">Un bip et une vibration préviennent quand un produit est bientôt fini ou bientôt périmé. Le son marche après ton premier toucher de l’écran.</p><div class="actions"><button class="btn" data-act="testsound">Tester le son</button><button class="btn" data-act="togglesound">'+(soundOn()?'Désactiver le son':'Activer le son')+'</button></div></div>';
     h+='<div class="card"><h2>Sauvegarde</h2><p class="muted">Tes données sont gardées sur ce téléphone. Copie la sauvegarde et envoie-la-toi sur WhatsApp pour ne rien perdre.</p>'
       +'<button class="btn" data-act="copybk">Copier la sauvegarde</button>'
@@ -530,18 +555,20 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
       var fallback=function(){ta.value=txt;ta.focus();ta.select();toast('Sélectionne le texte et copie-le à la main')};
       if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){toast('Sauvegarde copiée')},fallback)}else fallback();
     }
+    else if(a==='saveshop'){S.shop={name:($('#shopname').value||'').trim()};save();toast('Nom enregistré')}
+    else if(a==='closelast'){lastSaleId=null;var ls2=$('#lastsale');if(ls2)ls2.remove()}
     else if(a==='testsound'){beep();buzz();toast('Si tu n’entends rien, monte le volume du téléphone')}
     else if(a==='togglesound'){try{localStorage.setItem('ma-boutique-sound',soundOn()?'off':'on')}catch(e){}render()}
     else if(a==='closesheet'){closeSheet()}
     else if(a==='seesheet'){closeSheet();location.hash='#produits'}
     else if(a==='resetask'){confirmReset=true;render()}
     else if(a==='resetno'){confirmReset=false;render()}
-    else if(a==='resetyes'){S={products:[],sales:[]};cart={lines:[],pay:'cash',client:''};query='';editing=null;restocking=null;confirmDel=null;confirmSale=null;confirmReset=false;save();render();toast('Tout est effacé. Tu peux ajouter tes produits.')}
+    else if(a==='resetyes'){S={products:[],sales:[],shop:S.shop||{}};cart={lines:[],pay:'cash',client:''};query='';editing=null;restocking=null;confirmDel=null;confirmSale=null;confirmReset=false;save();render();toast('Tout est effacé. Tu peux ajouter tes produits.')}
     else if(a==='restore'){
       try{
         var o=JSON.parse($('#rest').value);
         if(!o||!Array.isArray(o.products)||!Array.isArray(o.sales))throw 0;
-        S={products:o.products,sales:o.sales};save();cart={lines:[],pay:'cash',client:''};render();toast('Données restaurées');
+        S={products:o.products,sales:o.sales,shop:o.shop||{}};save();cart={lines:[],pay:'cash',client:''};render();toast('Données restaurées');
       }catch(err){toast('Sauvegarde non valide')}
     }
   });
@@ -549,6 +576,7 @@ nav{box-shadow:0 -6px 18px rgba(19,32,26,.08)}
     var t=e.target;
     if(t.id==='q'){query=t.value;renderList()}
     else if(t.getAttribute('data-in')==='client'){cart.client=t.value}
+    else if(t.getAttribute('data-in')==='phone'){cart.phone=t.value}
   });
   document.addEventListener('change',function(e){
     var t=e.target;
